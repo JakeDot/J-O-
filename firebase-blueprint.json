@@ -1,0 +1,31 @@
+{
+  "entities": {
+    "Expense": {
+      "title": "Expense",
+      "description": "A financial expense entry",
+      "type": "object",
+      "properties": {
+        "amount": { "type": "number", "description": "Amount of the expense" },
+        "currency": { "type": "string", "description": "Currency code e.g., EUR" },
+        "exchangeRateToEUR": { "type": "number", "description": "Exchange rate to EUR at time of entry" },
+        "category": { "type": "string", "description": "Expense category" },
+        "description": { "type": "string", "description": "Short description of the expense" },
+        "date": { "type": "string", "description": "Date of the expense in YYYY-MM-DD" },
+        "payer": { "type": "string", "description": "The person who paid this expense" },
+        "isRecurring": { "type": "boolean", "description": "Whether this is a recurring expense" },
+        "recurringInterval": { "type": "string", "description": "Interval of recurrence (e.g., 'monthly')", "enum": ["none", "weekly", "monthly", "yearly"] },
+        "lastProcessedDate": { "type": "string", "description": "YYYY-MM-DD string for when it was last processed for recurrence" },
+        "ownerId": { "type": "string", "description": "ID of the user who owns this expense" },
+        "createdAt": { "type": "string", "description": "Timestamp of creation (server timestamp)" },
+        "updatedAt": { "type": "string", "description": "Timestamp of last update (server timestamp)" }
+      },
+      "required": ["amount", "currency", "exchangeRateToEUR", "category", "description", "date", "payer", "isRecurring", "recurringInterval", "lastProcessedDate", "ownerId", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": "Expense",
+      "description": "User's personal expenses"
+    }
+  }
+}
