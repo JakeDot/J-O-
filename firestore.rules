@@ -33,6 +33,53 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // Validation helper for Category
+    function isValidCategory(data) {
+      return data.keys().hasAll(['name', 'budget', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().size() == 5
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 50
+        && data.budget is number && data.budget >= 0
+        && data.ownerId == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId}/categories/{categoryId} {
+      allow get: if isSignedIn() 
+        && userId == request.auth.uid 
+        && isValidId(userId) 
+        && isValidId(categoryId);
+
+      allow list: if isSignedIn() 
+        && userId == request.auth.uid 
+        && isValidId(userId);
+      
+      allow create: if isSignedIn() 
+        && userId == request.auth.uid
+        && isValidId(userId) 
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+        
+      allow update: if isSignedIn()
+        && userId == request.auth.uid
+        && isValidId(userId) 
+        && isValidId(categoryId)
+        && isValidCategory(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+             'name', 'budget', 'updatedAt'
+           ]);
+        
+      allow delete: if isSignedIn() 
+        && userId == request.auth.uid 
+        && isValidId(userId) 
+        && isValidId(categoryId);
+    }
+
     match /users/{userId}/expenses/{expenseId} {
       allow get: if isSignedIn() 
         && userId == request.auth.uid 

@@ -1,5 +1,18 @@
 {
   "entities": {
+    "Category": {
+      "title": "Category",
+      "description": "User's custom category with optional budget",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Name of the category" },
+        "budget": { "type": "number", "description": "Monthly budget limit in EUR. 0 means no limit." },
+        "ownerId": { "type": "string", "description": "ID of the user who owns this category" },
+        "createdAt": { "type": "string", "description": "Timestamp of creation (server timestamp)" },
+        "updatedAt": { "type": "string", "description": "Timestamp of last update (server timestamp)" }
+      },
+      "required": ["name", "budget", "ownerId", "createdAt", "updatedAt"]
+    },
     "Expense": {
       "title": "Expense",
       "description": "A financial expense entry",
@@ -23,6 +36,10 @@
     }
   },
   "firestore": {
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": "Category",
+      "description": "User's custom categories and budgets"
+    },
     "/users/{userId}/expenses/{expenseId}": {
       "schema": "Expense",
       "description": "User's personal expenses"

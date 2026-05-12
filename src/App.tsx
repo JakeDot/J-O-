@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Camera, Plus, Receipt, User, DollarSign, Calendar, Tag, Trash2, Home, BarChart2, Repeat, LogOut } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { Camera, Plus, Receipt, User, DollarSign, Calendar, Tag, Trash2, Home, BarChart2, Repeat, LogOut, Globe } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { auth, db, handleFirestoreError, OperationType, googleProvider } from './firebase';
 import { signInWithPopup, onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth';
@@ -7,13 +8,21 @@ import { collection, onSnapshot, doc, setDoc, deleteDoc, updateDoc, query, serve
 
 // --- Types ---
 
-enum Category {
-  FOOD = 'Food & Groceries',
-  TRANSPORT = 'Transport',
-  HOUSING = 'Housing & Utilities',
-  ENTERTAINMENT = 'Entertainment',
-  OTHER = 'Other'
+interface CustomCategory {
+  id: string;
+  name: string;
+  budget: number;
+  ownerId: string;
 }
+
+const DEFAULT_CATEGORIES = [
+  'Food & Groceries',
+  'Transport',
+  'Housing & Utilities',
+  'Entertainment',
+  'Other',
+  'Handling Fees'
+];
 
 type RecurringInterval = 'none' | 'weekly' | 'monthly' | 'yearly';
 
@@ -22,7 +31,7 @@ interface Expense {
   amount: number;
   currency: string;
   exchangeRateToEUR: number;
-  category: Category;
+  category: string;
   description: string;
   date: string;
   payer: string;
@@ -65,18 +74,24 @@ const fetchExchangeRate = async (fromCurrency: string): Promise<number> => {
   return 1; // Fallback
 };
 
+let attemptedCategoriesInit = false;
+const attemptedMigrations = new Set<string>();
+
 export default function App() {
+  const { t, i18n } = useTranslation();
   const [user, setUser] = useState<FirebaseUser | null>(null);
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [categories, setCategories] = useState<CustomCategory[]>([]);
   const [isScanning, setIsScanning] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showBudgetModal, setShowBudgetModal] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
 
   // New Expense Form State
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState('EUR');
   const [description, setDescription] = useState('');
-  const [category, setCategory] = useState<Category>(Category.FOOD);
+  const [category, setCategory] = useState<string>('Food & Groceries');
   const [payer, setPayer] = useState(COMMON_PAYERS[0]);
   const [isRecurring, setIsRecurring] = useState(false);
   const [recurringInterval, setRecurringInterval] = useState<RecurringInterval>('monthly');
@@ -92,8 +107,29 @@ export default function App() {
   useEffect(() => {
     if (!user) {
       setExpenses([]);
+      setCategories([]);
       return;
     }
+
+    const catRef = collection(db, 'users', user.uid, 'categories');
+    const unsubscribeCats = onSnapshot(catRef, (snapshot) => {
+      if (snapshot.empty && !attemptedCategoriesInit) {
+         attemptedCategoriesInit = true;
+         DEFAULT_CATEGORIES.forEach(name => {
+             const newId = Math.random().toString(36).substr(2, 10);
+             setDoc(doc(db, 'users', user.uid, 'categories', newId), {
+                name,
+                budget: 0,
+                ownerId: user.uid,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp()
+             }).catch(console.error);
+         });
+      } else {
+         const catsData = snapshot.docs.map(doc => ({id: doc.id, ...doc.data()} as CustomCategory));
+         setCategories(catsData);
+      }
+    }, (err) => handleFirestoreError(err, OperationType.LIST, `users/${user.uid}/categories`));
 
     const expensesRef = collection(db, 'users', user.uid, 'expenses');
     const q = query(expensesRef);
@@ -109,15 +145,23 @@ export default function App() {
         if (data.exchangeRateToEUR === undefined) { data.exchangeRateToEUR = 1; needsMigration = true; }
         if (data.currency === undefined) { data.currency = 'EUR'; needsMigration = true; }
 
-        if (needsMigration) {
-            updateDoc(doc(db, 'users', user.uid, 'expenses', document.id), {
+        if (needsMigration && !attemptedMigrations.has(document.id)) {
+            attemptedMigrations.add(document.id);
+            const updates: any = {
                 isRecurring: data.isRecurring,
                 recurringInterval: data.recurringInterval,
                 lastProcessedDate: data.lastProcessedDate,
                 exchangeRateToEUR: data.exchangeRateToEUR,
                 currency: data.currency,
                 updatedAt: serverTimestamp()
-            }).catch(e => console.error("Migration error:", e));
+            };
+            if (!data.createdAt) {
+                updates.createdAt = serverTimestamp();
+            }
+            if (!data.ownerId) {
+                updates.ownerId = user.uid;
+            }
+            updateDoc(doc(db, 'users', user.uid, 'expenses', document.id), updates).catch(e => console.error("Migration error:", e));
         }
 
         expensesData.push({
@@ -136,7 +180,10 @@ export default function App() {
       handleFirestoreError(error, OperationType.LIST, `users/${user.uid}/expenses`);
     });
 
-    return () => unsubscribeExpenses();
+    return () => {
+      unsubscribeExpenses();
+      unsubscribeCats();
+    };
   }, [user]);
 
   const processRecurringExpenses = async (userExpenses: Expense[], uid: string) => {
@@ -225,7 +272,7 @@ export default function App() {
       setAmount('32.90');
       setCurrency('EUR');
       setDescription('Dinner at Luigi\'s');
-      setCategory(Category.FOOD);
+      setCategory('Food & Groceries');
       setShowAddModal(true);
     }, 2000);
   };
@@ -267,7 +314,7 @@ export default function App() {
   const resetForm = () => {
     setAmount('');
     setDescription('');
-    setCategory(Category.FOOD);
+    setCategory('Food & Groceries');
     setPayer(COMMON_PAYERS[0]);
     setIsRecurring(false);
     setRecurringInterval('monthly');
@@ -288,6 +335,12 @@ export default function App() {
      return sum + valInEur;
   }, 0);
 
+  const handleChangeLanguage = () => {
+    const langs = ['en', 'de', 'hr'];
+    const nextLang = langs[(langs.indexOf(i18n.language) + 1) % langs.length];
+    i18n.changeLanguage(nextLang);
+  };
+
   if (authLoading) {
     return <div className="min-h-screen flex items-center justify-center bg-gray-50 text-gray-400">Loading...</div>;
   }
@@ -299,7 +352,7 @@ export default function App() {
            <div className="mx-auto bg-blue-100 text-blue-600 w-16 h-16 rounded-full flex items-center justify-center mb-4">
              <Receipt size={32} />
            </div>
-           <h1 className="text-2xl font-bold text-gray-900">Welcome to J@€O$</h1>
+           <h1 className="text-2xl font-bold text-gray-900">{t('dashboard_title')}</h1>
            <p className="text-gray-500">Your digital household ledger with OCR and recurring transactions.</p>
            <button 
              onClick={handleLogin}
@@ -325,6 +378,9 @@ export default function App() {
           </h1>
         </div>
         <div className="flex gap-3 items-center">
+          <button onClick={handleChangeLanguage} className="bg-gray-100 text-gray-600 px-3 py-1.5 rounded-xl text-sm font-medium hover:bg-gray-200 transition flex items-center gap-2">
+            <Globe size={16} /> {i18n.language.toUpperCase()}
+          </button>
           <button 
             onClick={handleScan}
             disabled={isScanning}
@@ -341,14 +397,14 @@ export default function App() {
             ) : (
               <Camera size={20} />
             )}
-            <span className="hidden sm:inline">{isScanning ? 'Scanning...' : 'Scan Bill'}</span>
+            <span className="hidden sm:inline">{isScanning ? 'Scanning...' : t('scan_invoice')}</span>
           </button>
           <button 
             onClick={() => setShowAddModal(true)}
             className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-xl font-medium hover:bg-blue-700 active:scale-95 transition-all shadow-sm shadow-blue-200"
           >
             <Plus size={20} />
-            <span className="hidden sm:inline">Add Manual</span>
+            <span className="hidden sm:inline">{t('add_manual')}</span>
           </button>
           <button onClick={handleLogout} className="text-gray-400 hover:text-gray-600 p-2" title="Log out">
             <LogOut size={20} />
@@ -385,17 +441,67 @@ export default function App() {
           })}
         </section>
 
+        {/* Budgets Section */}
+        <section>
+           <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-bold text-gray-800">Monthly Budgets</h3>
+              <button 
+                 onClick={() => setShowBudgetModal(true)}
+                 className="text-sm font-medium text-blue-600 hover:text-blue-800 flex items-center gap-1"
+              >
+                 Manage Budgets
+              </button>
+           </div>
+           
+           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {categories.filter(c => c.budget > 0).map(c => {
+                 const thisMonth = new Date().getMonth();
+                 const thisYear = new Date().getFullYear();
+                 const spent = expenses.filter(e => {
+                     const ed = new Date(e.date);
+                     return e.category === c.name && ed.getMonth() === thisMonth && ed.getFullYear() === thisYear;
+                 }).reduce((sum, e) => sum + (e.currency === 'EUR' ? e.amount : e.amount / (e.exchangeRateToEUR || 1)), 0);
+                 
+                 const percent = Math.min(100, Math.max(0, (spent / c.budget) * 100));
+                 const overBudget = spent > c.budget;
+                 
+                 return (
+                     <div key={c.id} className={`p-4 rounded-2xl border shadow-sm ${overBudget ? 'bg-red-50 border-red-200' : 'bg-white border-gray-100'}`}>
+                         <div className="flex justify-between items-center mb-2">
+                            <span className={`font-semibold ${overBudget ? 'text-red-900' : 'text-gray-800'}`}>
+                               {c.name === 'Handling Fees' ? t('category_handling') : c.name}
+                            </span>
+                            <span className="text-sm font-medium text-gray-500">€{spent.toFixed(2)} / €{c.budget}</span>
+                         </div>
+                         <div className="h-2 w-full bg-gray-200 rounded-full overflow-hidden">
+                            <div 
+                               className={`h-full rounded-full transition-all ${overBudget ? 'bg-red-500' : (percent > 85 ? 'bg-orange-500' : 'bg-blue-500')}`}
+                               style={{ width: `${percent}%` }}
+                            />
+                         </div>
+                         {overBudget && <p className="text-xs text-red-600 font-medium mt-2">{t('over_budget')} €{(spent - c.budget).toFixed(2)}</p>}
+                     </div>
+                 )
+              })}
+              {categories.filter(c => c.budget > 0).length === 0 && (
+                  <div className="col-span-full p-4 border border-dashed border-gray-200 rounded-2xl text-center text-gray-400">
+                      {t('no_budgets')}
+                  </div>
+              )}
+           </div>
+        </section>
+
         {/* Expenses List */}
         <section>
           <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-bold text-gray-800">Recent Transactions</h3>
+            <h3 className="text-lg font-bold text-gray-800">{t('expenses')}</h3>
           </div>
           
           <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
              {expenses.length === 0 ? (
                <div className="p-12 pl flex flex-col items-center justify-center text-gray-400">
                  <Receipt size={48} className="mb-4 opacity-20" />
-                 <p>No expenses recorded yet.</p>
+                 <p>{t('no_expenses')}</p>
                </div>
              ) : (
                <ul className="divide-y divide-gray-50">
@@ -415,11 +521,11 @@ export default function App() {
                          <div>
                            <p className="font-semibold text-gray-900 flex items-center gap-2">
                              {expense.description}
-                             {expense.isRecurring && <Repeat size={14} className="text-blue-500" title="Recurring expense template"/>}
+                             {expense.isRecurring && <span title="Recurring expense template"><Repeat size={14} className="text-blue-500" /></span>}
                            </p>
                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs text-gray-500">
                              <span className="flex items-center gap-1"><Calendar size={12}/> {expense.date}</span>
-                             <span className="flex items-center gap-1"><Tag size={12}/> {expense.category}</span>
+                             <span className="flex items-center gap-1"><Tag size={12}/> {expense.category === 'Handling Fees' ? t('category_handling') : expense.category}</span>
                              <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-medium border border-indigo-100">
                                <User size={12}/> Paid by {expense.payer}
                              </span>
@@ -544,19 +650,19 @@ export default function App() {
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">Category</label>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {Object.values(Category).map(c => (
+                    {categories.map(c => (
                       <button
-                         key={c}
+                         key={c.id}
                          type="button"
-                         onClick={() => setCategory(c)}
+                         onClick={() => setCategory(c.name)}
                          className={`py-2 px-3 rounded-lg border text-sm font-medium transition-colors flex items-center gap-2 ${
-                           category === c 
+                           category === c.name 
                              ? 'border-blue-600 bg-blue-50 text-blue-700' 
                              : 'border-gray-200 text-gray-600 hover:bg-gray-50'
                          }`}
                       >
-                        <CategoryIcon category={c} size={14} />
-                        <span className="truncate">{c}</span>
+                        <CategoryIcon category={c.name} size={14} />
+                        <span className="truncate">{c.name === 'Handling Fees' ? t('category_handling') : c.name}</span>
                       </button>
                     ))}
                   </div>
@@ -612,16 +718,123 @@ export default function App() {
           </div>
         )}
       </AnimatePresence>
+      {/* Budget Management Modal */}
+      <AnimatePresence>
+        {showBudgetModal && user && (
+            <BudgetManager 
+               categories={categories} 
+               onClose={() => setShowBudgetModal(false)} 
+               userId={user.uid}
+            />
+        )}
+      </AnimatePresence>
     </div>
   );
 }
 
-function CategoryIcon({ category, size = 20 }: { category: Category, size?: number }) {
+function BudgetManager({ categories, onClose, userId }: { categories: CustomCategory[], onClose: () => void, userId: string }) {
+  const [newCatName, setNewCatName] = useState('');
+  
+  const handleUpdate = async (id: string, budgetStr: string) => {
+    const b = Number(budgetStr);
+    if (isNaN(b) || b < 0) return;
+    try {
+      await updateDoc(doc(db, 'users', userId, 'categories', id), {
+        budget: b,
+        updatedAt: serverTimestamp()
+      });
+    } catch(e) {
+      handleFirestoreError(e, OperationType.UPDATE, `users/${userId}/categories/${id}`);
+    }
+  };
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCatName.trim()) return;
+    try {
+       const newId = Math.random().toString(36).substr(2, 10);
+       await setDoc(doc(db, 'users', userId, 'categories', newId), {
+          name: newCatName.trim(),
+          budget: 0,
+          ownerId: userId,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+       });
+       setNewCatName('');
+    } catch(e) {
+      handleFirestoreError(e, OperationType.CREATE, `users/${userId}/categories`);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    try {
+       await deleteDoc(doc(db, 'users', userId, 'categories', id));
+    } catch(e) {
+       handleFirestoreError(e, OperationType.DELETE, `users/${userId}/categories/${id}`);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto px-4">
+      <motion.div 
+        initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+        onClick={onClose}
+        className="absolute inset-0 bg-slate-900/40 backdrop-blur-sm"
+      />
+      <motion.div 
+        initial={{ opacity: 0, scale: 0.95 }}
+        animate={{ opacity: 1, scale: 1 }}
+        exit={{ opacity: 0, scale: 0.95 }}
+        className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl p-6 overflow-hidden max-h-[80vh] flex flex-col"
+      >
+        <div className="flex justify-between items-center mb-6">
+          <h2 className="text-xl font-bold text-gray-900">Manage Budgets</h2>
+          <button onClick={onClose} className="text-gray-400 hover:bg-gray-100 rounded-full p-2">✕</button>
+        </div>
+        
+        <div className="flex-1 overflow-y-auto pr-2 space-y-4">
+           {categories.map(c => (
+              <div key={c.id} className="flex items-center gap-3 bg-gray-50 p-3 rounded-xl">
+                 <div className="flex-1 font-medium text-gray-800">{c.name}</div>
+                 <div className="flex items-center gap-2">
+                    <span className="text-gray-500">€</span>
+                    <input 
+                      type="number"
+                      min="0"
+                      step="1"
+                      defaultValue={c.budget}
+                      onBlur={(e) => handleUpdate(c.id, e.target.value)}
+                      className="w-20 border border-gray-300 rounded-lg px-2 py-1 text-right focus:ring-2 focus:ring-blue-500 outline-none"
+                    />
+                 </div>
+                 <button onClick={() => handleDelete(c.id)} className="text-red-400 hover:bg-red-50 p-1.5 rounded-lg ml-1" title="Delete category">
+                    <Trash2 size={16} />
+                 </button>
+              </div>
+           ))}
+        </div>
+        
+        <form onSubmit={handleAdd} className="mt-6 flex gap-2 border-t border-gray-100 pt-6">
+           <input 
+              type="text"
+              value={newCatName}
+              onChange={e => setNewCatName(e.target.value)}
+              placeholder="New category name"
+              className="flex-1 border border-gray-300 rounded-xl px-4 py-2 focus:ring-2 focus:ring-blue-500 outline-none"
+           />
+           <button type="submit" className="bg-blue-600 text-white px-4 py-2 rounded-xl font-medium hover:bg-blue-700">Add</button>
+        </form>
+      </motion.div>
+    </div>
+  );
+}
+
+function CategoryIcon({ category, size = 20 }: { category: string, size?: number }) {
   switch (category) {
-    case Category.FOOD: return <Receipt size={size} />;
-    case Category.TRANSPORT: return <Home size={size} />; // Car icon might be better, mapping abstractly
-    case Category.HOUSING: return <Home size={size} />;
-    case Category.ENTERTAINMENT: return <Tag size={size} />;
+    case 'Food & Groceries': return <Receipt size={size} />;
+    case 'Transport': return <Tag size={size} />; 
+    case 'Housing & Utilities': return <Home size={size} />;
+    case 'Entertainment': return <Tag size={size} />;
     default: return <BarChart2 size={size} />;
   }
 }
