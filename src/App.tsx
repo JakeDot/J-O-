@@ -61,17 +61,30 @@ function getNextDate(dateStr: string, interval: RecurringInterval): Date | null 
 
 const fetchExchangeRate = async (fromCurrency: string): Promise<number> => {
   if (fromCurrency === 'EUR') return 1;
+
+  const fallbackRates: Record<string, number> = {
+    'USD': 1.07,
+    'GBP': 0.85,
+    'CHF': 0.93
+  };
+
   try {
     const res = await fetch(`https://open.er-api.com/v6/latest/EUR`);
+    if (!res.ok) {
+      console.warn(`Exchange rate API returned ${res.status}, using fallback rate`);
+      return fallbackRates[fromCurrency] || 1;
+    }
     const data = await res.json();
     const rate = data.rates[fromCurrency];
-    if (rate) {
+    if (rate && typeof rate === 'number' && rate > 0) {
       return rate;
     }
+    console.warn(`Invalid rate for ${fromCurrency}, using fallback`);
+    return fallbackRates[fromCurrency] || 1;
   } catch (e) {
-    console.error("Failed to fetch rate", e);
+    console.error("Failed to fetch exchange rate", e);
+    return fallbackRates[fromCurrency] || 1;
   }
-  return 1; // Fallback
 };
 
 let attemptedCategoriesInit = false;
