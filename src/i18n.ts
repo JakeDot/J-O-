@@ -37,7 +37,16 @@ const resources = {
       "scanning": "Scanning...",
       "date": "Date",
       "edit_expense": "Edit Expense",
-      "edit": "Edit"
+      "edit": "Edit",
+      "filter_by_category": "Filter by category:",
+      "all_categories": "All",
+      "sort_by": "Sort by:",
+      "sort_date": "Date",
+      "sort_amount": "Amount",
+      "sort_newest": "Newest first",
+      "sort_oldest": "Oldest first",
+      "sort_highest": "Highest first",
+      "sort_lowest": "Lowest first"
     }
   },
   de: {
@@ -75,7 +84,16 @@ const resources = {
       "scanning": "Scannt...",
       "date": "Datum",
       "edit_expense": "Ausgabe Bearbeiten",
-      "edit": "Bearbeiten"
+      "edit": "Bearbeiten",
+      "filter_by_category": "Nach Kategorie filtern:",
+      "all_categories": "Alle",
+      "sort_by": "Sortieren nach:",
+      "sort_date": "Datum",
+      "sort_amount": "Betrag",
+      "sort_newest": "Neueste zuerst",
+      "sort_oldest": "Älteste zuerst",
+      "sort_highest": "Höchste zuerst",
+      "sort_lowest": "Niedrigste zuerst"
     }
   },
   hr: {
@@ -113,7 +131,16 @@ const resources = {
       "scanning": "Skeniranje...",
       "date": "Datum",
       "edit_expense": "Uredi Trošak",
-      "edit": "Uredi"
+      "edit": "Uredi",
+      "filter_by_category": "Filtriraj po kategoriji:",
+      "all_categories": "Sve",
+      "sort_by": "Sortiraj po:",
+      "sort_date": "Datum",
+      "sort_amount": "Iznos",
+      "sort_newest": "Najnovije prvo",
+      "sort_oldest": "Najstarije prvo",
+      "sort_highest": "Najviše prvo",
+      "sort_lowest": "Najniže prvo"
     }
   }
 };

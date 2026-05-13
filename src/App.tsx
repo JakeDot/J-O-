@@ -111,6 +111,11 @@ export default function App() {
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
   const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
 
+  // Filter and Sort State
+  const [filterCategory, setFilterCategory] = useState<string>('All');
+  const [sortBy, setSortBy] = useState<'date' | 'amount'>('date');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+
   useEffect(() => {
     const unsubscribeAuth = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
@@ -184,9 +189,7 @@ export default function App() {
             ...data
         } as Expense);
       });
-      
-      // Sort by date descending
-      expensesData.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
       setExpenses(expensesData);
       
       // Process recursions
@@ -366,7 +369,23 @@ export default function App() {
       handleFirestoreError(error, OperationType.DELETE, `users/${user.uid}/expenses/${id}`);
     }
   };
-  
+
+  // Filter and sort expenses
+  const filteredAndSortedExpenses = expenses
+    .filter(e => filterCategory === 'All' || e.category === filterCategory)
+    .sort((a, b) => {
+      if (sortBy === 'date') {
+        const comparison = new Date(a.date).getTime() - new Date(b.date).getTime();
+        return sortOrder === 'asc' ? comparison : -comparison;
+      } else {
+        // Sort by amount (in EUR for comparison)
+        const aEUR = a.currency === 'EUR' ? a.amount : (a.amount * (a.exchangeRateToEUR || 1));
+        const bEUR = b.currency === 'EUR' ? b.amount : (b.amount * (b.exchangeRateToEUR || 1));
+        const comparison = aEUR - bEUR;
+        return sortOrder === 'asc' ? comparison : -comparison;
+      }
+    });
+
   const totalExpensesEUR = expenses.reduce((sum, e) => {
      const valInEur = e.currency === 'EUR' ? e.amount : (e.amount * (e.exchangeRateToEUR || 1));
      return sum + valInEur;
@@ -533,17 +552,58 @@ export default function App() {
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-lg font-bold text-gray-800">{t('expenses')}</h3>
           </div>
+
+          {/* Filters and Sorting */}
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 mb-4 flex flex-col sm:flex-row gap-4 items-start sm:items-center">
+            <div className="flex-1">
+              <label className="text-xs font-medium text-gray-500 mb-1 block">{t('filter_by_category')}</label>
+              <select
+                value={filterCategory}
+                onChange={(e) => setFilterCategory(e.target.value)}
+                className="w-full sm:w-auto border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+              >
+                <option value="All">{t('all_categories')}</option>
+                {categories.map(c => (
+                  <option key={c.id} value={c.name}>
+                    {c.name === 'Handling Fees' ? t('category_handling') : c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex-1">
+              <label className="text-xs font-medium text-gray-500 mb-1 block">{t('sort_by')}</label>
+              <div className="flex gap-2">
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as 'date' | 'amount')}
+                  className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                >
+                  <option value="date">{t('sort_date')}</option>
+                  <option value="amount">{t('sort_amount')}</option>
+                </select>
+                <select
+                  value={sortOrder}
+                  onChange={(e) => setSortOrder(e.target.value as 'asc' | 'desc')}
+                  className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                >
+                  <option value="desc">{sortBy === 'date' ? t('sort_newest') : t('sort_highest')}</option>
+                  <option value="asc">{sortBy === 'date' ? t('sort_oldest') : t('sort_lowest')}</option>
+                </select>
+              </div>
+            </div>
+          </div>
           
           <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-             {expenses.length === 0 ? (
+             {filteredAndSortedExpenses.length === 0 ? (
                <div className="p-12 pl flex flex-col items-center justify-center text-gray-400">
                  <Receipt size={48} className="mb-4 opacity-20" />
-                 <p>{t('no_expenses')}</p>
+                 <p>{expenses.length === 0 ? t('no_expenses') : 'No expenses match the current filters'}</p>
                </div>
              ) : (
                <ul className="divide-y divide-gray-50">
                  <AnimatePresence>
-                   {expenses.map(expense => (
+                   {filteredAndSortedExpenses.map(expense => (
                      <motion.li 
                        key={expense.id}
                        initial={{ opacity: 0, y: 10 }}
