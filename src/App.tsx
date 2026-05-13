@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Camera, Plus, Receipt, User, DollarSign, Calendar, Tag, Trash2, Home, BarChart2, Repeat, LogOut, Globe } from 'lucide-react';
+import { Camera, Plus, Receipt, User, DollarSign, Calendar, Tag, Trash2, Home, BarChart2, Repeat, LogOut, Globe, Edit2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { auth, db, handleFirestoreError, OperationType, googleProvider } from './firebase';
 import { signInWithPopup, onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth';
@@ -61,21 +61,35 @@ function getNextDate(dateStr: string, interval: RecurringInterval): Date | null 
 
 const fetchExchangeRate = async (fromCurrency: string): Promise<number> => {
   if (fromCurrency === 'EUR') return 1;
+
+  const fallbackRates: Record<string, number> = {
+    'USD': 1.07,
+    'GBP': 0.85,
+    'CHF': 0.93
+  };
+
   try {
     const res = await fetch(`https://open.er-api.com/v6/latest/EUR`);
+    if (!res.ok) {
+      console.warn(`Exchange rate API returned ${res.status}, using fallback rate`);
+      return fallbackRates[fromCurrency] || 1;
+    }
     const data = await res.json();
     const rate = data.rates[fromCurrency];
-    if (rate) {
+    if (rate && typeof rate === 'number' && rate > 0) {
       return rate;
     }
+    console.warn(`Invalid rate for ${fromCurrency}, using fallback`);
+    return fallbackRates[fromCurrency] || 1;
   } catch (e) {
-    console.error("Failed to fetch rate", e);
+    console.error("Failed to fetch exchange rate", e);
+    return fallbackRates[fromCurrency] || 1;
   }
-  return 1; // Fallback
 };
 
 let attemptedCategoriesInit = false;
 const attemptedMigrations = new Set<string>();
+const processingRecurring = new Set<string>(); // Prevent concurrent processing
 
 export default function App() {
   const { t, i18n } = useTranslation();
@@ -95,6 +109,13 @@ export default function App() {
   const [payer, setPayer] = useState(COMMON_PAYERS[0]);
   const [isRecurring, setIsRecurring] = useState(false);
   const [recurringInterval, setRecurringInterval] = useState<RecurringInterval>('monthly');
+  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
+  const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
+
+  // Filter and Sort State
+  const [filterCategory, setFilterCategory] = useState<string>('All');
+  const [sortBy, setSortBy] = useState<'date' | 'amount'>('date');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
 
   useEffect(() => {
     const unsubscribeAuth = onAuthStateChanged(auth, (currentUser) => {
@@ -116,7 +137,7 @@ export default function App() {
       if (snapshot.empty && !attemptedCategoriesInit) {
          attemptedCategoriesInit = true;
          DEFAULT_CATEGORIES.forEach(name => {
-             const newId = Math.random().toString(36).substr(2, 10);
+             const newId = crypto.randomUUID();
              setDoc(doc(db, 'users', user.uid, 'categories', newId), {
                 name,
                 budget: 0,
@@ -169,9 +190,7 @@ export default function App() {
             ...data
         } as Expense);
       });
-      
-      // Sort by date descending
-      expensesData.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
       setExpenses(expensesData);
       
       // Process recursions
@@ -189,16 +208,29 @@ export default function App() {
   const processRecurringExpenses = async (userExpenses: Expense[], uid: string) => {
     const today = new Date();
     today.setHours(0,0,0,0);
-    
+
     for (const exp of userExpenses) {
       if (exp.isRecurring && exp.recurringInterval !== 'none') {
+        // Skip if already processing this expense
+        if (processingRecurring.has(exp.id)) {
+          continue;
+        }
+
         let lastProc = new Date(exp.lastProcessedDate);
         if (isNaN(lastProc.getTime())) {
           lastProc = new Date(exp.date);
         }
-        
+
         let nextDate = getNextDate(lastProc.toISOString().split('T')[0], exp.recurringInterval);
-        
+
+        // Only process if there's actually a date to generate
+        if (!nextDate || nextDate > today) {
+          continue;
+        }
+
+        // Mark as processing
+        processingRecurring.add(exp.id);
+
         let generated = false;
         let finalLastProcDateStr = exp.lastProcessedDate;
 
@@ -210,9 +242,9 @@ export default function App() {
 
         while (nextDate && nextDate <= today) {
           const nextDateStr = nextDate.toISOString().split('T')[0];
-          
+
           // Generate new expense
-          const newId = Math.random().toString(36).substr(2, 10);
+          const newId = crypto.randomUUID();
           try {
              await setDoc(doc(db, 'users', uid, 'expenses', newId), {
                amount: exp.amount,
@@ -248,6 +280,9 @@ export default function App() {
              console.error("Failed to update parent recurrence date", e);
            }
         }
+
+        // Remove from processing set
+        processingRecurring.delete(exp.id);
       }
     }
   };
@@ -283,31 +318,38 @@ export default function App() {
 
     try {
       const rate = await fetchExchangeRate(currency);
-      const expenseId = Math.random().toString(36).substr(2, 10);
-      const dateStr = new Date().toISOString().split('T')[0];
-      
-      const newExp = {
+      const expenseId = editingExpenseId || crypto.randomUUID();
+
+      const expenseData = {
         amount: Number(amount),
         currency,
         exchangeRateToEUR: rate,
         category,
         description: description || 'No description',
-        date: dateStr,
+        date: selectedDate,
         payer,
         isRecurring,
         recurringInterval: isRecurring ? recurringInterval : 'none',
-        lastProcessedDate: isRecurring ? dateStr : '',
+        lastProcessedDate: isRecurring ? selectedDate : '',
         ownerId: user.uid,
-        createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       };
 
-      await setDoc(doc(db, 'users', user.uid, 'expenses', expenseId), newExp);
+      if (editingExpenseId) {
+        // Update existing expense
+        await updateDoc(doc(db, 'users', user.uid, 'expenses', expenseId), expenseData);
+      } else {
+        // Create new expense
+        await setDoc(doc(db, 'users', user.uid, 'expenses', expenseId), {
+          ...expenseData,
+          createdAt: serverTimestamp()
+        });
+      }
 
       setShowAddModal(false);
       resetForm();
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `users/${user.uid}/expenses`);
+      handleFirestoreError(error, editingExpenseId ? OperationType.UPDATE : OperationType.CREATE, `users/${user.uid}/expenses`);
     }
   };
 
@@ -319,6 +361,21 @@ export default function App() {
     setIsRecurring(false);
     setRecurringInterval('monthly');
     setCurrency('EUR');
+    setSelectedDate(new Date().toISOString().split('T')[0]);
+    setEditingExpenseId(null);
+  };
+
+  const handleEdit = (expense: Expense) => {
+    setAmount(expense.amount.toString());
+    setCurrency(expense.currency);
+    setDescription(expense.description);
+    setCategory(expense.category);
+    setPayer(expense.payer);
+    setIsRecurring(expense.isRecurring);
+    setRecurringInterval(expense.recurringInterval);
+    setSelectedDate(expense.date);
+    setEditingExpenseId(expense.id);
+    setShowAddModal(true);
   };
 
   const handleDelete = async (id: string) => {
@@ -329,9 +386,25 @@ export default function App() {
       handleFirestoreError(error, OperationType.DELETE, `users/${user.uid}/expenses/${id}`);
     }
   };
-  
+
+  // Filter and sort expenses
+  const filteredAndSortedExpenses = expenses
+    .filter(e => filterCategory === 'All' || e.category === filterCategory)
+    .sort((a, b) => {
+      if (sortBy === 'date') {
+        const comparison = new Date(a.date).getTime() - new Date(b.date).getTime();
+        return sortOrder === 'asc' ? comparison : -comparison;
+      } else {
+        // Sort by amount (in EUR for comparison)
+        const aEUR = a.currency === 'EUR' ? a.amount : (a.amount * (a.exchangeRateToEUR || 1));
+        const bEUR = b.currency === 'EUR' ? b.amount : (b.amount * (b.exchangeRateToEUR || 1));
+        const comparison = aEUR - bEUR;
+        return sortOrder === 'asc' ? comparison : -comparison;
+      }
+    });
+
   const totalExpensesEUR = expenses.reduce((sum, e) => {
-     const valInEur = e.currency === 'EUR' ? e.amount : (e.amount / (e.exchangeRateToEUR || 1));
+     const valInEur = e.currency === 'EUR' ? e.amount : (e.amount * (e.exchangeRateToEUR || 1));
      return sum + valInEur;
   }, 0);
 
@@ -353,12 +426,12 @@ export default function App() {
              <Receipt size={32} />
            </div>
            <h1 className="text-2xl font-bold text-gray-900">{t('dashboard_title')}</h1>
-           <p className="text-gray-500">Your digital household ledger with OCR and recurring transactions.</p>
-           <button 
+           <p className="text-gray-500">{t('tagline')}</p>
+           <button
              onClick={handleLogin}
              className="w-full bg-blue-600 text-white font-semibold py-3 px-4 rounded-xl hover:bg-blue-700 transition"
            >
-             Sign in with Google
+             {t('sign_in_google')}
            </button>
         </div>
       </div>
@@ -397,7 +470,7 @@ export default function App() {
             ) : (
               <Camera size={20} />
             )}
-            <span className="hidden sm:inline">{isScanning ? 'Scanning...' : t('scan_invoice')}</span>
+            <span className="hidden sm:inline">{isScanning ? t('scanning') : t('scan_invoice')}</span>
           </button>
           <button 
             onClick={() => setShowAddModal(true)}
@@ -421,12 +494,12 @@ export default function App() {
              <div className="absolute top-0 right-0 p-4 opacity-5">
                <DollarSign size={64} />
              </div>
-             <p className="text-sm font-medium text-gray-500">Total Expenses</p>
+             <p className="text-sm font-medium text-gray-500">{t('total_expenses')}</p>
              <h2 className="text-3xl font-bold text-gray-900">€{totalExpensesEUR.toFixed(2)}</h2>
           </div>
           {COMMON_PAYERS.filter(p => p !== 'Shared').map(p => {
              const userTotal = expenses.filter(e => e.payer === p).reduce((sum, e) => {
-               const valInEur = e.currency === 'EUR' ? e.amount : (e.amount / (e.exchangeRateToEUR || 1));
+               const valInEur = e.currency === 'EUR' ? e.amount : (e.amount * (e.exchangeRateToEUR || 1));
                return sum + valInEur;
              }, 0);
              return (
@@ -444,12 +517,12 @@ export default function App() {
         {/* Budgets Section */}
         <section>
            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-bold text-gray-800">Monthly Budgets</h3>
-              <button 
+              <h3 className="text-lg font-bold text-gray-800">{t('budgets')}</h3>
+              <button
                  onClick={() => setShowBudgetModal(true)}
                  className="text-sm font-medium text-blue-600 hover:text-blue-800 flex items-center gap-1"
               >
-                 Manage Budgets
+                 {t('manage_budgets')}
               </button>
            </div>
            
@@ -460,7 +533,7 @@ export default function App() {
                  const spent = expenses.filter(e => {
                      const ed = new Date(e.date);
                      return e.category === c.name && ed.getMonth() === thisMonth && ed.getFullYear() === thisYear;
-                 }).reduce((sum, e) => sum + (e.currency === 'EUR' ? e.amount : e.amount / (e.exchangeRateToEUR || 1)), 0);
+                 }).reduce((sum, e) => sum + (e.currency === 'EUR' ? e.amount : e.amount * (e.exchangeRateToEUR || 1)), 0);
                  
                  const percent = Math.min(100, Math.max(0, (spent / c.budget) * 100));
                  const overBudget = spent > c.budget;
@@ -496,17 +569,58 @@ export default function App() {
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-lg font-bold text-gray-800">{t('expenses')}</h3>
           </div>
+
+          {/* Filters and Sorting */}
+          <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 mb-4 flex flex-col sm:flex-row gap-4 items-start sm:items-center">
+            <div className="flex-1">
+              <label className="text-xs font-medium text-gray-500 mb-1 block">{t('filter_by_category')}</label>
+              <select
+                value={filterCategory}
+                onChange={(e) => setFilterCategory(e.target.value)}
+                className="w-full sm:w-auto border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+              >
+                <option value="All">{t('all_categories')}</option>
+                {categories.map(c => (
+                  <option key={c.id} value={c.name}>
+                    {c.name === 'Handling Fees' ? t('category_handling') : c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex-1">
+              <label className="text-xs font-medium text-gray-500 mb-1 block">{t('sort_by')}</label>
+              <div className="flex gap-2">
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as 'date' | 'amount')}
+                  className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                >
+                  <option value="date">{t('sort_date')}</option>
+                  <option value="amount">{t('sort_amount')}</option>
+                </select>
+                <select
+                  value={sortOrder}
+                  onChange={(e) => setSortOrder(e.target.value as 'asc' | 'desc')}
+                  className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                >
+                  <option value="desc">{sortBy === 'date' ? t('sort_newest') : t('sort_highest')}</option>
+                  <option value="asc">{sortBy === 'date' ? t('sort_oldest') : t('sort_lowest')}</option>
+                </select>
+              </div>
+            </div>
+          </div>
           
           <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-             {expenses.length === 0 ? (
+             {filteredAndSortedExpenses.length === 0 ? (
                <div className="p-12 pl flex flex-col items-center justify-center text-gray-400">
                  <Receipt size={48} className="mb-4 opacity-20" />
-                 <p>{t('no_expenses')}</p>
+                 <p>{expenses.length === 0 ? t('no_expenses') : t('no_filter_match')}</p>
                </div>
              ) : (
                <ul className="divide-y divide-gray-50">
                  <AnimatePresence>
-                   {expenses.map(expense => (
+                   {filteredAndSortedExpenses.map(expense => (
                      <motion.li 
                        key={expense.id}
                        initial={{ opacity: 0, y: 10 }}
@@ -527,7 +641,7 @@ export default function App() {
                              <span className="flex items-center gap-1"><Calendar size={12}/> {expense.date}</span>
                              <span className="flex items-center gap-1"><Tag size={12}/> {expense.category === 'Handling Fees' ? t('category_handling') : expense.category}</span>
                              <span className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-medium border border-indigo-100">
-                               <User size={12}/> Paid by {expense.payer}
+                               <User size={12}/> {t('paid_by')} {expense.payer}
                              </span>
                            </div>
                          </div>
@@ -539,15 +653,25 @@ export default function App() {
                               {expense.amount.toFixed(2)} {expense.currency}
                            </p>
                            {expense.currency !== 'EUR' && (
-                             <p className="text-xs text-gray-400">≈ €{(expense.amount / expense.exchangeRateToEUR).toFixed(2)}</p>
+                             <p className="text-xs text-gray-400">≈ €{(expense.amount * expense.exchangeRateToEUR).toFixed(2)}</p>
                            )}
                          </div>
-                         <button 
-                           onClick={() => handleDelete(expense.id)}
-                           className="text-gray-300 hover:text-red-500 transition-colors opacity-0 group-hover:opacity-100 hidden sm:block p-2 text-red-400"
-                         >
-                           <Trash2 size={18} />
-                         </button>
+                         <div className="flex items-center gap-2">
+                           <button
+                             onClick={() => handleEdit(expense)}
+                             className="text-gray-300 hover:text-blue-500 transition-colors opacity-0 group-hover:opacity-100 hidden sm:block p-2"
+                             title={t('edit')}
+                           >
+                             <Edit2 size={18} />
+                           </button>
+                           <button
+                             onClick={() => handleDelete(expense.id)}
+                             className="text-gray-300 hover:text-red-500 transition-colors opacity-0 group-hover:opacity-100 hidden sm:block p-2"
+                             title="Delete"
+                           >
+                             <Trash2 size={18} />
+                           </button>
+                         </div>
                        </div>
                      </motion.li>
                    ))}
@@ -579,7 +703,7 @@ export default function App() {
               className="relative w-full max-w-lg bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden my-auto"
             >
               <div className="p-6 border-b border-gray-100 flex items-center justify-between">
-                <h2 className="text-xl font-bold text-gray-900">Record Expense</h2>
+                <h2 className="text-xl font-bold text-gray-900">{editingExpenseId ? t('edit_expense') : t('record_expense')}</h2>
                 <button type="button" onClick={() => setShowAddModal(false)} className="text-gray-400 hover:bg-gray-100 rounded-full p-2">✕</button>
               </div>
               
@@ -588,9 +712,9 @@ export default function App() {
                 {/* Amount, Currency & Description */}
                 <div className="flex gap-4 items-end">
                   <div className="w-1/3">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Amount</label>
-                    <input 
-                      type="number" 
+                    <label className="block text-sm font-medium text-gray-700 mb-1">{t('amount')}</label>
+                    <input
+                      type="number"
                       step="0.01"
                       required
                       value={amount}
@@ -600,7 +724,7 @@ export default function App() {
                     />
                   </div>
                   <div className="w-1/4">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Currency</label>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">{t('currency')}</label>
                     <select 
                       value={currency}
                       onChange={e => setCurrency(e.target.value)}
@@ -612,21 +736,33 @@ export default function App() {
                 </div>
 
                 <div>
-                   <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
-                   <input 
-                     type="text" 
+                   <label className="block text-sm font-medium text-gray-700 mb-1">{t('description')}</label>
+                   <input
+                     type="text"
                      required
                      value={description}
                      onChange={e => setDescription(e.target.value)}
                      className="w-full border border-gray-300 rounded-xl px-4 py-3 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-lg"
-                     placeholder="What was it for?"
+                     placeholder={t('description_placeholder')}
                    />
+                </div>
+
+                {/* Date Picker */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">{t('date')}</label>
+                  <input
+                    type="date"
+                    required
+                    value={selectedDate}
+                    onChange={e => setSelectedDate(e.target.value)}
+                    className="w-full border border-gray-300 rounded-xl px-4 py-3 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-lg"
+                  />
                 </div>
 
                 {/* First Class Payer Selection */}
                 <div>
                   <label className="block text-sm font-bold text-indigo-900 mb-2 flex items-center gap-2">
-                    <User size={16} /> Who Paid?
+                    <User size={16} /> {t('who_paid')}
                   </label>
                   <div className="flex gap-2">
                     {COMMON_PAYERS.map(p => (
@@ -648,7 +784,7 @@ export default function App() {
 
                 {/* Category Selection */}
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Category</label>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">{t('category')}</label>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {categories.map(c => (
                       <button
@@ -678,20 +814,20 @@ export default function App() {
                          onChange={(e) => setIsRecurring(e.target.checked)}
                          className="w-5 h-5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                        />
-                       <span className="text-blue-900 font-medium flex items-center gap-2"><Repeat size={16} /> Make this a recurring expense</span>
+                       <span className="text-blue-900 font-medium flex items-center gap-2"><Repeat size={16} /> {t('recurring_expense')}</span>
                     </label>
                     
                     {isRecurring && (
                       <div className="pl-8 flex items-center gap-3 animate-in fade-in slide-in-from-top-2">
-                         <span className="text-sm text-blue-800">Repeats:</span>
+                         <span className="text-sm text-blue-800">{t('repeats')}</span>
                          <select
                            value={recurringInterval}
                            onChange={(e) => setRecurringInterval(e.target.value as RecurringInterval)}
                            className="border-gray-300 rounded-lg py-2 pl-3 pr-8 text-sm focus:ring-blue-500 bg-white"
                          >
-                           <option value="weekly">Weekly</option>
-                           <option value="monthly">Monthly</option>
-                           <option value="yearly">Yearly</option>
+                           <option value="weekly">{t('weekly')}</option>
+                           <option value="monthly">{t('monthly')}</option>
+                           <option value="yearly">{t('yearly')}</option>
                          </select>
                       </div>
                     )}
@@ -699,18 +835,18 @@ export default function App() {
                 </div>
 
                 <div className="pt-4 border-t border-gray-100 flex gap-3 pb-2">
-                  <button 
-                    type="button" 
+                  <button
+                    type="button"
                     onClick={() => setShowAddModal(false)}
                     className="flex-1 py-3 px-4 rounded-xl font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 transition-colors"
                   >
-                    Cancel
+                    {t('cancel')}
                   </button>
-                  <button 
-                    type="submit" 
+                  <button
+                    type="submit"
                     className="flex-1 py-3 px-4 rounded-xl font-medium text-white bg-blue-600 hover:bg-blue-700 shadow-md shadow-blue-200 transition-colors"
                   >
-                    Save Expense
+                    {t('save_expense')}
                   </button>
                 </div>
               </form>
@@ -733,6 +869,7 @@ export default function App() {
 }
 
 function BudgetManager({ categories, onClose, userId }: { categories: CustomCategory[], onClose: () => void, userId: string }) {
+  const { t } = useTranslation();
   const [newCatName, setNewCatName] = useState('');
   
   const handleUpdate = async (id: string, budgetStr: string) => {
@@ -752,7 +889,7 @@ function BudgetManager({ categories, onClose, userId }: { categories: CustomCate
     e.preventDefault();
     if (!newCatName.trim()) return;
     try {
-       const newId = Math.random().toString(36).substr(2, 10);
+       const newId = crypto.randomUUID();
        await setDoc(doc(db, 'users', userId, 'categories', newId), {
           name: newCatName.trim(),
           budget: 0,
@@ -788,7 +925,7 @@ function BudgetManager({ categories, onClose, userId }: { categories: CustomCate
         className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl p-6 overflow-hidden max-h-[80vh] flex flex-col"
       >
         <div className="flex justify-between items-center mb-6">
-          <h2 className="text-xl font-bold text-gray-900">Manage Budgets</h2>
+          <h2 className="text-xl font-bold text-gray-900">{t('manage_budgets')}</h2>
           <button onClick={onClose} className="text-gray-400 hover:bg-gray-100 rounded-full p-2">✕</button>
         </div>
         
@@ -815,14 +952,14 @@ function BudgetManager({ categories, onClose, userId }: { categories: CustomCate
         </div>
         
         <form onSubmit={handleAdd} className="mt-6 flex gap-2 border-t border-gray-100 pt-6">
-           <input 
+           <input
               type="text"
               value={newCatName}
               onChange={e => setNewCatName(e.target.value)}
-              placeholder="New category name"
+              placeholder={t('new_category_name')}
               className="flex-1 border border-gray-300 rounded-xl px-4 py-2 focus:ring-2 focus:ring-blue-500 outline-none"
            />
-           <button type="submit" className="bg-blue-600 text-white px-4 py-2 rounded-xl font-medium hover:bg-blue-700">Add</button>
+           <button type="submit" className="bg-blue-600 text-white px-4 py-2 rounded-xl font-medium hover:bg-blue-700">{t('add')}</button>
         </form>
       </motion.div>
     </div>
