@@ -34,7 +34,10 @@ const resources = {
       "new_category_name": "New category name",
       "add": "Add",
       "paid_by": "Paid by",
-      "scanning": "Scanning..."
+      "scanning": "Scanning...",
+      "date": "Date",
+      "edit_expense": "Edit Expense",
+      "edit": "Edit"
     }
   },
   de: {
@@ -69,7 +72,10 @@ const resources = {
       "new_category_name": "Neuer Kategoriename",
       "add": "Hinzufügen",
       "paid_by": "Bezahlt von",
-      "scanning": "Scannt..."
+      "scanning": "Scannt...",
+      "date": "Datum",
+      "edit_expense": "Ausgabe Bearbeiten",
+      "edit": "Bearbeiten"
     }
   },
   hr: {
@@ -104,7 +110,10 @@ const resources = {
       "new_category_name": "Naziv nove kategorije",
       "add": "Dodaj",
       "paid_by": "Platio",
-      "scanning": "Skeniranje..."
+      "scanning": "Skeniranje...",
+      "date": "Datum",
+      "edit_expense": "Uredi Trošak",
+      "edit": "Uredi"
     }
   }
 };

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Camera, Plus, Receipt, User, DollarSign, Calendar, Tag, Trash2, Home, BarChart2, Repeat, LogOut, Globe } from 'lucide-react';
+import { Camera, Plus, Receipt, User, DollarSign, Calendar, Tag, Trash2, Home, BarChart2, Repeat, LogOut, Globe, Edit2 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { auth, db, handleFirestoreError, OperationType, googleProvider } from './firebase';
 import { signInWithPopup, onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth';
@@ -108,6 +108,8 @@ export default function App() {
   const [payer, setPayer] = useState(COMMON_PAYERS[0]);
   const [isRecurring, setIsRecurring] = useState(false);
   const [recurringInterval, setRecurringInterval] = useState<RecurringInterval>('monthly');
+  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
+  const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
 
   useEffect(() => {
     const unsubscribeAuth = onAuthStateChanged(auth, (currentUser) => {
@@ -129,7 +131,7 @@ export default function App() {
       if (snapshot.empty && !attemptedCategoriesInit) {
          attemptedCategoriesInit = true;
          DEFAULT_CATEGORIES.forEach(name => {
-             const newId = Math.random().toString(36).substr(2, 10);
+             const newId = crypto.randomUUID();
              setDoc(doc(db, 'users', user.uid, 'categories', newId), {
                 name,
                 budget: 0,
@@ -223,9 +225,9 @@ export default function App() {
 
         while (nextDate && nextDate <= today) {
           const nextDateStr = nextDate.toISOString().split('T')[0];
-          
+
           // Generate new expense
-          const newId = Math.random().toString(36).substr(2, 10);
+          const newId = crypto.randomUUID();
           try {
              await setDoc(doc(db, 'users', uid, 'expenses', newId), {
                amount: exp.amount,
@@ -296,31 +298,38 @@ export default function App() {
 
     try {
       const rate = await fetchExchangeRate(currency);
-      const expenseId = Math.random().toString(36).substr(2, 10);
-      const dateStr = new Date().toISOString().split('T')[0];
-      
-      const newExp = {
+      const expenseId = editingExpenseId || crypto.randomUUID();
+
+      const expenseData = {
         amount: Number(amount),
         currency,
         exchangeRateToEUR: rate,
         category,
         description: description || 'No description',
-        date: dateStr,
+        date: selectedDate,
         payer,
         isRecurring,
         recurringInterval: isRecurring ? recurringInterval : 'none',
-        lastProcessedDate: isRecurring ? dateStr : '',
+        lastProcessedDate: isRecurring ? selectedDate : '',
         ownerId: user.uid,
-        createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       };
 
-      await setDoc(doc(db, 'users', user.uid, 'expenses', expenseId), newExp);
+      if (editingExpenseId) {
+        // Update existing expense
+        await updateDoc(doc(db, 'users', user.uid, 'expenses', expenseId), expenseData);
+      } else {
+        // Create new expense
+        await setDoc(doc(db, 'users', user.uid, 'expenses', expenseId), {
+          ...expenseData,
+          createdAt: serverTimestamp()
+        });
+      }
 
       setShowAddModal(false);
       resetForm();
     } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, `users/${user.uid}/expenses`);
+      handleFirestoreError(error, editingExpenseId ? OperationType.UPDATE : OperationType.CREATE, `users/${user.uid}/expenses`);
     }
   };
 
@@ -332,6 +341,21 @@ export default function App() {
     setIsRecurring(false);
     setRecurringInterval('monthly');
     setCurrency('EUR');
+    setSelectedDate(new Date().toISOString().split('T')[0]);
+    setEditingExpenseId(null);
+  };
+
+  const handleEdit = (expense: Expense) => {
+    setAmount(expense.amount.toString());
+    setCurrency(expense.currency);
+    setDescription(expense.description);
+    setCategory(expense.category);
+    setPayer(expense.payer);
+    setIsRecurring(expense.isRecurring);
+    setRecurringInterval(expense.recurringInterval);
+    setSelectedDate(expense.date);
+    setEditingExpenseId(expense.id);
+    setShowAddModal(true);
   };
 
   const handleDelete = async (id: string) => {
@@ -555,12 +579,22 @@ export default function App() {
                              <p className="text-xs text-gray-400">≈ €{(expense.amount * expense.exchangeRateToEUR).toFixed(2)}</p>
                            )}
                          </div>
-                         <button 
-                           onClick={() => handleDelete(expense.id)}
-                           className="text-gray-300 hover:text-red-500 transition-colors opacity-0 group-hover:opacity-100 hidden sm:block p-2 text-red-400"
-                         >
-                           <Trash2 size={18} />
-                         </button>
+                         <div className="flex items-center gap-2">
+                           <button
+                             onClick={() => handleEdit(expense)}
+                             className="text-gray-300 hover:text-blue-500 transition-colors opacity-0 group-hover:opacity-100 hidden sm:block p-2"
+                             title={t('edit')}
+                           >
+                             <Edit2 size={18} />
+                           </button>
+                           <button
+                             onClick={() => handleDelete(expense.id)}
+                             className="text-gray-300 hover:text-red-500 transition-colors opacity-0 group-hover:opacity-100 hidden sm:block p-2"
+                             title="Delete"
+                           >
+                             <Trash2 size={18} />
+                           </button>
+                         </div>
                        </div>
                      </motion.li>
                    ))}
@@ -592,7 +626,7 @@ export default function App() {
               className="relative w-full max-w-lg bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden my-auto"
             >
               <div className="p-6 border-b border-gray-100 flex items-center justify-between">
-                <h2 className="text-xl font-bold text-gray-900">{t('record_expense')}</h2>
+                <h2 className="text-xl font-bold text-gray-900">{editingExpenseId ? t('edit_expense') : t('record_expense')}</h2>
                 <button type="button" onClick={() => setShowAddModal(false)} className="text-gray-400 hover:bg-gray-100 rounded-full p-2">✕</button>
               </div>
               
@@ -634,6 +668,18 @@ export default function App() {
                      className="w-full border border-gray-300 rounded-xl px-4 py-3 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-lg"
                      placeholder={t('description_placeholder')}
                    />
+                </div>
+
+                {/* Date Picker */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">{t('date')}</label>
+                  <input
+                    type="date"
+                    required
+                    value={selectedDate}
+                    onChange={e => setSelectedDate(e.target.value)}
+                    className="w-full border border-gray-300 rounded-xl px-4 py-3 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none text-lg"
+                  />
                 </div>
 
                 {/* First Class Payer Selection */}
@@ -766,7 +812,7 @@ function BudgetManager({ categories, onClose, userId }: { categories: CustomCate
     e.preventDefault();
     if (!newCatName.trim()) return;
     try {
-       const newId = Math.random().toString(36).substr(2, 10);
+       const newId = crypto.randomUUID();
        await setDoc(doc(db, 'users', userId, 'categories', newId), {
           name: newCatName.trim(),
           budget: 0,
