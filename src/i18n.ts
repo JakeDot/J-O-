@@ -46,7 +46,8 @@ const resources = {
       "sort_newest": "Newest first",
       "sort_oldest": "Oldest first",
       "sort_highest": "Highest first",
-      "sort_lowest": "Lowest first"
+      "sort_lowest": "Lowest first",
+      "no_filter_match": "No expenses match the current filters"
     }
   },
   de: {
@@ -93,7 +94,8 @@ const resources = {
       "sort_newest": "Neueste zuerst",
       "sort_oldest": "Älteste zuerst",
       "sort_highest": "Höchste zuerst",
-      "sort_lowest": "Niedrigste zuerst"
+      "sort_lowest": "Niedrigste zuerst",
+      "no_filter_match": "Keine Ausgaben entsprechen den aktuellen Filtern"
     }
   },
   hr: {
@@ -140,7 +142,8 @@ const resources = {
       "sort_newest": "Najnovije prvo",
       "sort_oldest": "Najstarije prvo",
       "sort_highest": "Najviše prvo",
-      "sort_lowest": "Najniže prvo"
+      "sort_lowest": "Najniže prvo",
+      "no_filter_match": "Nema troškova koji odgovaraju trenutnim filtrima"
     }
   }
 };

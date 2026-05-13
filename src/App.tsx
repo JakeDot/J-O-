@@ -89,6 +89,7 @@ const fetchExchangeRate = async (fromCurrency: string): Promise<number> => {
 
 let attemptedCategoriesInit = false;
 const attemptedMigrations = new Set<string>();
+const processingRecurring = new Set<string>(); // Prevent concurrent processing
 
 export default function App() {
   const { t, i18n } = useTranslation();
@@ -207,16 +208,29 @@ export default function App() {
   const processRecurringExpenses = async (userExpenses: Expense[], uid: string) => {
     const today = new Date();
     today.setHours(0,0,0,0);
-    
+
     for (const exp of userExpenses) {
       if (exp.isRecurring && exp.recurringInterval !== 'none') {
+        // Skip if already processing this expense
+        if (processingRecurring.has(exp.id)) {
+          continue;
+        }
+
         let lastProc = new Date(exp.lastProcessedDate);
         if (isNaN(lastProc.getTime())) {
           lastProc = new Date(exp.date);
         }
-        
+
         let nextDate = getNextDate(lastProc.toISOString().split('T')[0], exp.recurringInterval);
-        
+
+        // Only process if there's actually a date to generate
+        if (!nextDate || nextDate > today) {
+          continue;
+        }
+
+        // Mark as processing
+        processingRecurring.add(exp.id);
+
         let generated = false;
         let finalLastProcDateStr = exp.lastProcessedDate;
 
@@ -266,6 +280,9 @@ export default function App() {
              console.error("Failed to update parent recurrence date", e);
            }
         }
+
+        // Remove from processing set
+        processingRecurring.delete(exp.id);
       }
     }
   };
@@ -598,7 +615,7 @@ export default function App() {
              {filteredAndSortedExpenses.length === 0 ? (
                <div className="p-12 pl flex flex-col items-center justify-center text-gray-400">
                  <Receipt size={48} className="mb-4 opacity-20" />
-                 <p>{expenses.length === 0 ? t('no_expenses') : 'No expenses match the current filters'}</p>
+                 <p>{expenses.length === 0 ? t('no_expenses') : t('no_filter_match')}</p>
                </div>
              ) : (
                <ul className="divide-y divide-gray-50">
